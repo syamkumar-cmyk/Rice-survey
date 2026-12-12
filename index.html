@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14663a">
+<title>Altra Rice Survey</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 system-ui,sans-serif;background:#f2f5f1;color:#1c241e}
+header{background:#14663a;color:#fff;padding:12px 16px;position:sticky;top:0;z-index:2}
+header b{font-size:18px}
+#status{font-size:13px;opacity:.9}
+nav{display:flex;gap:6px;margin-top:8px}
+nav button{flex:1;border:0;border-radius:8px;padding:10px 2px;background:#ffffff26;color:#fff;font-size:14px}
+nav button.on{background:#fff;color:#14663a;font-weight:700}
+main{max-width:720px;margin:auto;padding:12px 16px 40px}
+.card{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0001}
+h3{margin:0 0 4px;font-size:16px}
+label{display:block;font-size:13px;margin-top:10px;color:#4b584f}
+input,select,textarea{width:100%;padding:11px;border:1px solid #c3cdc5;border-radius:8px;font:inherit;background:#fff;color:inherit}
+textarea{min-height:70px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.btn{width:100%;border:0;border-radius:10px;padding:13px;font:inherit;font-weight:700;background:#14663a;color:#fff;margin-top:10px}
+.btn.alt{background:#e3ece5;color:#14663a}
+.item{border:1px dashed #b5c4b9;border-radius:10px;padding:4px 10px 12px;margin-top:10px}
+.link{background:none;border:0;color:#b3261e;padding:8px 0 0;font:inherit;font-size:14px}
+.gps{font-size:14px;margin:0}
+#toast{position:fixed;left:16px;right:16px;bottom:16px;max-width:600px;margin:auto;background:#1c241e;color:#fff;padding:12px;border-radius:10px;display:none;z-index:3;text-align:center}
+</style>
+</head>
+<body>
+<header>
+<b>Altra Solutions · Rice Survey</b>
+<div id="status"></div>
+<nav>
+<button data-t="mill">1. Rice Mill</button>
+<button data-t="hotel">2. Hotel</button>
+<button data-t="hostel">3. Hostel</button>
+<button data-t="more">Sync / Setup</button>
+</nav>
+</header>
+<main>
+<div id="formView"></div>
+<div id="moreView" hidden>
+  <div class="card">
+    <h3>Setup</h3>
+    <label>Your name (surveyor)</label><input id="s_name">
+    <label>Google Script web app URL</label><input id="s_api" placeholder="https://script.google.com/macros/s/.../exec">
+    <label>Team key</label><input id="s_key">
+    <button class="btn" id="saveSetup">Save setup</button>
+    <button class="btn alt" id="testBtn">Test connection</button>
+    <button class="btn alt" id="shareBtn">Copy team link</button>
+  </div>
+  <div class="card">
+    <h3>Entries on this device</h3>
+    <div id="counts"></div>
+    <button class="btn" id="syncBtn">Send pending now</button>
+    <button class="btn alt" id="csvBtn">Download backup (CSV)</button>
+  </div>
+</div>
+</main>
+<div id="toast"></div>
+<script>
+const VARIETIES=['Sona Masoori (BPT 5204)','HMT','RNR 15048 (Telangana Sona)','Kolam','JSR (Jai Sriram)','IR 64','1010','Basmati','Broken Rice','Other'];
+const RTYPES=['Raw','Steam','Boiled (Parboiled)'];
+const UNITS=['per 26 kg bag','per 25 kg bag','per quintal','per kg'];
+const F=(k,label,type,opts,req)=>({k,label,type:type||'text',opts,req});
+const PAY=['Cash','UPI / Bank','Credit 7 days','Credit 15 days','Credit 30 days','Other'];
+function buyer(kind,cats,countLabel){
+  return {
+    title:kind,
+    top:[F('name',kind+' name *','text',null,true),F('category','Category','select',cats),F('contact','Contact person'),F('phone','Phone','tel'),F('area','Area / locality'),F('address','Address / landmark'),F('capacity',countLabel,'number')],
+    itemTitle:'Rice used',
+    item:[F('variety','Variety *','select',VARIETIES,true),F('rtype','Rice type','select',RTYPES),F('kgday','Consumption kg per day *','number',null,true),F('price','Price paying now (₹)','number'),F('unit','Price is','select',UNITS)],
+    bottom:[F('supplier','Current supplier'),F('cycle','Buys how often','select',['Daily','Weekly','Every 15 days','Monthly']),F('payment','Payment terms','select',PAY),F('problems','Problems with present rice / supplier'),F('trial','Willing to try our rice?','select',['Yes','Maybe','No']),F('expected','Price they expect (₹/kg)','number'),F('followup','Follow-up date','date'),F('remarks','Remarks','textarea')]
+  };
+}
+const FORMS={
+  mill:{title:'Rice Mill',
+    top:[F('name','Rice mill name *','text',null,true),F('contact','Owner / contact person'),F('phone','Phone','tel'),F('area','Area / village'),F('address','Address / landmark')],
+    itemTitle:'Rice price',
+    item:[F('variety','Variety *','select',VARIETIES,true),F('rtype','Rice type','select',RTYPES),F('age','Old / new','select',['New','6 months old','1 year old','Older']),F('price','Mill price (₹) *','number',null,true),F('unit','Price is','select',UNITS)],
+    bottom:[F('minorder','Minimum order (kg)','number'),F('capacity','Can supply per month (quintals)','number'),F('payment','Payment terms','select',PAY),F('delivery','Delivery','select',['Mill delivers free','Mill delivers, extra charge','We pick up']),F('remarks','Remarks','textarea')]},
+  hotel:buyer('Hotel',['Hotel / Restaurant','Mess','Tiffin centre','Biryani point','Catering','Lodge with food','Other'],'Seats / meals per day'),
+  hostel:buyer('Hostel',['Boys hostel','Girls hostel','Working men / women PG','College hostel','School hostel','Other'],'Number of inmates')
+};
+
+const mem={};
+const store={
+  get(k,d){try{const v=localStorage.getItem('ars_'+k);return v===null?(k in mem?mem[k]:d):JSON.parse(v)}catch(e){return k in mem?mem[k]:d}},
+  set(k,v){mem[k]=v;try{localStorage.setItem('ars_'+k,JSON.stringify(v));return true}catch(e){return false}}
+};
+const $=s=>document.querySelector(s);
+let tab='mill',gps=null,locating=false,syncing=false,lastError='';
+
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',3500)}
+
+function el(tag,attrs,...kids){
+  const e=document.createElement(tag);
+  for(const a in attrs||{})e.setAttribute(a,attrs[a]);
+  e.append(...kids);return e;
+}
+function field(f,value){
+  let i;
+  if(f.type==='select'){i=el('select',{});i.append(el('option',{value:''},'Select'));f.opts.forEach(o=>i.append(el('option',{value:o},o)))}
+  else if(f.type==='textarea')i=el('textarea',{});
+  else{i=el('input',{type:f.type});if(f.type==='number'){i.step='any';i.min='0';i.inputMode='decimal'}}
+  i.dataset.k=f.k;
+  if(f.k==='unit'&&!value)value=UNITS[0];
+  if(value)i.value=value;
+  return el('div',{},el('label',{},f.label),i);
+}
+function addItem(values){
+  const def=FORMS[tab],box=el('div',{class:'item'});
+  const g=el('div',{class:'grid'});
+  def.item.forEach(f=>g.append(field(f,(values||{})[f.k])));
+  const rm=el('button',{type:'button',class:'link'},'Remove this variety');
+  rm.onclick=()=>{if(document.querySelectorAll('.item').length>1){box.remove();saveDraft()}else toast('Keep at least one variety')};
+  box.append(g,rm);$('#items').append(box);
+}
+function render(){
+  const def=FORMS[tab],d=store.get('draft_'+tab,{});
+  gps=d.gps||null;
+  const v=$('#formView');v.innerHTML='';
+  const form=el('form',{id:'f',novalidate:''});
+  const g=el('div',{class:'card'},el('h3',{},'Location'),el('p',{class:'gps',id:'gpsText'}));
+  const gb=el('button',{type:'button',class:'btn alt'},'📍 Capture location');gb.onclick=locate;g.append(gb);
+  const top=el('div',{class:'card'},el('h3',{},def.title+' details'));
+  def.top.forEach(f=>top.append(field(f,(d.top||{})[f.k])));
+  const mid=el('div',{class:'card'},el('h3',{},def.itemTitle),el('div',{id:'items'}));
+  const add=el('button',{type:'button',class:'btn alt'},'+ Add another variety');add.onclick=()=>addItem();mid.append(add);
+  const bot=el('div',{class:'card'},el('h3',{},'Other information'));
+  def.bottom.forEach(f=>bot.append(field(f,(d.bottom||{})[f.k])));
+  form.append(g,top,mid,bot,el('button',{class:'btn',type:'submit'},'Save '+def.title+' entry'));
+  v.append(form);
+  (d.items&&d.items.length?d.items:[{}]).forEach(addItem);
+  form.addEventListener('input',()=>{if(!gps)locate();saveDraft()});
+  form.onsubmit=submit;
+  showGps();
+}
+function values(root){const o={};root.querySelectorAll('[data-k]').forEach(i=>o[i.dataset.k]=i.value.trim());return o}
+function read(){
+  const cards=$('#f').children;
+  return {top:values(cards[1]),items:[...document.querySelectorAll('.item')].map(values),bottom:values(cards[3]),gps};
+}
+function saveDraft(){if($('#f'))store.set('draft_'+tab,read())}
+
+function showGps(msg){
+  const p=$('#gpsText');if(!p)return;
+  p.textContent='';
+  if(msg){p.textContent=msg;return}
+  if(!gps){p.textContent='Not captured yet. Stand at the site and tap the button.';return}
+  p.append('✅ '+gps.lat.toFixed(6)+', '+gps.lng.toFixed(6)+' (±'+gps.acc+' m) ',
+    el('a',{href:'https://maps.google.com/?q='+gps.lat+','+gps.lng,target:'_blank',rel:'noopener'},'View map'));
+}
+function locate(){
+  if(locating)return;
+  if(!navigator.geolocation){showGps('This browser cannot read location.');return}
+  locating=true;showGps('Getting location…');
+  const forTab=tab;
+  navigator.geolocation.getCurrentPosition(p=>{
+    locating=false;
+    if(forTab!==tab)return;
+    gps={lat:p.coords.latitude,lng:p.coords.longitude,acc:Math.round(p.coords.accuracy),at:Date.now()};
+    showGps();saveDraft();
+  },e=>{
+    locating=false;
+    showGps(e.code===1?'Location is blocked. Allow location for this site in browser settings, then tap again.':'Could not get location. Turn on GPS and tap again.');
+  },{enableHighAccuracy:true,timeout:20000,maximumAge:0});
+}
+
+function submit(ev){
+  ev.preventDefault();
+  const def=FORMS[tab],d=read(),who=store.get('name','');
+  if(!who){toast('First enter your name in Sync / Setup');return}
+  const missing=def.top.filter(f=>f.req&&!d.top[f.k]);
+  d.items.forEach(it=>def.item.forEach(f=>{if(f.req&&!it[f.k])missing.push(f)}));
+  if(missing.length){toast('Please fill: '+missing[0].label.replace(' *',''));return}
+  if(!gps&&!confirm('Location is not captured. Save without it?'))return;
+  if(gps&&Date.now()-gps.at>30*60000&&!confirm('Location was captured over 30 minutes ago. Save with it anyway?'))return;
+  const rec={id:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8),form:tab,surveyor:who,at:new Date().toISOString(),top:d.top,items:d.items,bottom:d.bottom,gps};
+  const q=store.get('queue',[]);q.push(rec);
+  const kept=store.set('queue',q);
+  store.set('draft_'+tab,{});render();scrollTo(0,0);
+  toast(kept?'Saved. Sending to Google Sheet…':'Phone storage failed. Keep this page open until it is sent.');
+  status();sync();
+}
+
+async function post(body){
+  const api=store.get('api','');
+  const r=await fetch(api,{method:'POST',body:JSON.stringify({...body,key:store.get('key','')})});
+  const j=await r.json();
+  if(!j.ok)throw new Error(j.error||'Server error');
+  return j;
+}
+async function sync(){
+  if(syncing||!store.get('api',''))return status();
+  syncing=true;lastError='';
+  try{
+    let q;
+    while((q=store.get('queue',[])).length){
+      const rec=q[0];
+      await post({rec});
+      store.set('queue',store.get('queue',[]).filter(x=>x.id!==rec.id));
+      const sent=store.get('sent',[]);sent.push(rec);store.set('sent',sent.slice(-500));
+      status();
+    }
+  }catch(e){lastError=e.message}
+  syncing=false;status();
+}
+function status(){
+  const p=store.get('queue',[]).length,s=store.get('sent',[]).length;
+  $('#status').textContent=(store.get('name','')||'No name set')+' · Sent: '+s+' · Pending: '+p+(!store.get('api','')?' · Setup needed':'');
+  $('#counts').textContent=s+' sent, '+p+' waiting to be sent.'+(p&&lastError?' Last problem: '+lastError:'');
+}
+
+function csv(){
+  const rows=[['status','form','surveyor','time','latitude','longitude','data']];
+  const add=(s,list)=>list.forEach(r=>rows.push([s,r.form,r.surveyor,r.at,r.gps?r.gps.lat:'',r.gps?r.gps.lng:'',JSON.stringify({...r.top,items:r.items,...r.bottom})]));
+  add('sent',store.get('sent',[]));add('pending',store.get('queue',[]));
+  const text=rows.map(r=>r.map(c=>{let s=String(c);if(/^[=+@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'}).join(',')).join('\n');
+  const a=el('a',{href:URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/csv'})),download:'rice-survey-backup.csv'});
+  document.body.append(a);a.click();a.remove();
+}
+
+function show(t){
+  saveDraft();
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  $('#moreView').hidden=t!=='more';$('#formView').hidden=t==='more';
+  if(t==='more'){$('#formView').innerHTML='';$('#s_name').value=store.get('name','');$('#s_api').value=store.get('api','');$('#s_key').value=store.get('key','')}
+  else{tab=t;locating=false;render()}
+  status();
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.t));
+function saveSetup(){
+  store.set('name',$('#s_name').value.trim());store.set('api',$('#s_api').value.trim());store.set('key',$('#s_key').value.trim());
+  status();
+}
+$('#saveSetup').onclick=()=>{saveSetup();toast('Setup saved');sync()};
+$('#testBtn').onclick=async()=>{saveSetup();try{await post({ping:true});toast('✅ Connected to Google Sheet')}catch(e){toast('Not connected: '+e.message)}};
+$('#shareBtn').onclick=()=>{
+  saveSetup();
+  const link=location.href.split('#')[0]+'#'+new URLSearchParams({api:store.get('api',''),key:store.get('key','')});
+  if(navigator.clipboard)navigator.clipboard.writeText(link).then(()=>toast('Team link copied. Paste it in your WhatsApp group.'),()=>prompt('Copy this link',link));
+  else prompt('Copy this link',link);
+};
+$('#syncBtn').onclick=()=>{if(!store.get('api',''))return toast('Add the web app URL first');sync().then(()=>toast(lastError?'Not sent: '+lastError:'Nothing pending'))};
+$('#csvBtn').onclick=csv;
+addEventListener('online',sync);
+setInterval(sync,30000);
+
+const h=new URLSearchParams(location.hash.slice(1));
+if(h.get('api')){store.set('api',h.get('api'));store.set('key',h.get('key')||'')}
+show(store.get('name','')?'mill':'more');
+sync();
+</script>
+</body>
+</html>
